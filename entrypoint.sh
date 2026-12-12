@@ -11,6 +11,8 @@ if [ ! -e "$PV_CONFIG_PATH" ]; then
 fi
 if [ "$(id -u)" = 0 ]; then
   chown -R "$PUID:$PGID" "$config_dir" "$data_dir"
+  setpriv --reuid="$PUID" --regid="$PGID" --clear-groups python -m app.install_mornye_utilities || echo "Warning: Mornye utilities could not be installed." >&2
   exec setpriv --reuid="$PUID" --regid="$PGID" --clear-groups "$@"
 fi
+python -m app.install_mornye_utilities || echo "Warning: Mornye utilities could not be installed." >&2
 exec "$@"

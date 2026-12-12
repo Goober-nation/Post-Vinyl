@@ -16,6 +16,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir --prefix=/install -r requirements.txt mornye==2.3.6 \
     "yandex-music-downloader @ https://codeload.github.com/llistochek/yandex-music-downloader/zip/fba75fef00720bda801d6cc71de6038818f5c29b"
 
+RUN python -c "import hashlib, urllib.request; u='https://raw.githubusercontent.com/mornyeapp/Mornye-Extension/f296e68a18428a94a97df5c65b43efe604abe92f/extensions/utilities.sflx'; b=urllib.request.urlopen(u, timeout=30).read(); assert hashlib.sha256(b).hexdigest() == '6b6cb717386d4e326f9108bc565418e614fa343477c3d77f58c831b4b9eb8ff9'; open('/utilities.sflx', 'wb').write(b)"
+
 
 FROM python:3.12-slim AS runtime
 
@@ -23,12 +25,13 @@ WORKDIR /app
 
 # Mornye validates the audio and remuxes provider output with FFmpeg.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ffmpeg \
+    && apt-get install -y --no-install-recommends ffmpeg xvfb xauth chromium \
     && rm -rf /var/lib/apt/lists/*
 
 # Mornye's JavaScript extensions run in an upstream Node bridge.
 COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /install /usr/local
+COPY --from=builder /utilities.sflx /app/utilities.sflx
 COPY app/ ./app/
 COPY post-vinyl.example.yaml entrypoint.sh ./
 COPY --from=web /web/dist ./web/dist/
