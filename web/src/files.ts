@@ -21,7 +21,13 @@ function go(change: Record<string, string>): void {
 }
 const fail = (e: unknown) => toast(e instanceof ApiError ? e.message : "Can't reach Post-Vinyl.", "err");
 
-export function filesPage(me: Me): HTMLElement {
+export function fileViews(downloads: boolean): HTMLElement {
+  return h("nav", { class: "mb-4 flex flex-wrap gap-2", "aria-label": "Files views" },
+    h("a", { class: `btn btn-sm ${downloads ? "btn-ghost" : "btn-primary"}`, href: "#/files", "aria-current": downloads ? false : "page" }, "Library"),
+    h("a", { class: `btn btn-sm ${downloads ? "btn-primary" : "btn-ghost"}`, href: "#/files?view=downloads", "aria-current": downloads ? "page" : false }, "Downloads"));
+}
+
+export function filesPage(me: Me, downloads: HTMLElement): HTMLElement {
   const p = params();
   const q = p.get("q") ?? "";
   const page = Math.max(1, Number(p.get("page")) || 1);
@@ -78,7 +84,7 @@ export function filesPage(me: Me): HTMLElement {
   };
   setTimeout(tick, REFRESH_MS);
   const refresh = h("button", { type: "button", class: "btn btn-ghost btn-sm", onclick: () => void load(true).then(() => toast("Library refreshed.")) }, "↻ Refresh");
-  return h("div", {}, h("div", { class: "center-main" }, pageHead("Files", h("span", { class: "flex-1" }), refresh), form, list, pages), rail);
+  return h("div", {}, h("div", { class: "center-main" }, pageHead("Files", h("span", { class: "flex-1" }), refresh), fileViews(false), downloads, form, list, pages), rail);
 }
 
 export const coverUrl = (songId: string, size: number) => `/api/library/files/${encodeURIComponent(songId)}/cover?size=${size}`;

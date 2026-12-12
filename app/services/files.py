@@ -428,11 +428,11 @@ class FilesService(FilesServiceBase):
     # ------------------------------------------------------------ library (#112)
 
     def library_page(
-        self, query: str, start: int, end: int
+        self, query: str, start: int, end: int, *, newest: bool = False
     ) -> tuple[list[LibrarySong], int]:
         """The whole library as Navidrome indexes it (user, 2026-10-30)."""
         page: tuple[list[LibrarySong], int] = self._call(
-            lambda s: self._nd.list_songs(s, query, start, end)
+            lambda s: self._nd.list_songs(s, query, start, end, newest=newest)
         )
         return page
 

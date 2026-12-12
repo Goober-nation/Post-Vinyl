@@ -12,6 +12,8 @@ from fastapi.testclient import TestClient
 from app.clients.slskd_fake import FakeSlskdClient
 from app.main import QuietPolls
 from app.services.queue_pause import QueuePause
+from app.stores.downloads import DownloadsStore
+from app.stores.files import FilesStore
 from app.stores.slskd import SlskdStore
 from tests.test_routes.test_catalog_requests import SAME
 from tests.test_routes.test_slskd_tab import CD3, RESULTS, TAKK, Env, make_env, typed
@@ -59,6 +61,10 @@ def test_queue_shows_own_downloads_with_live_progress(env: Env) -> None:
     }  # fmt: skip
     detail = env.alice.get(f"/api/downloads/{item['id']}").json()
     assert [a["username"] for a in detail["attempts"]] == ["alice_peer"]
+    assert detail["item"]["source"] == "slskd"
+    assert detail["file"]["filename"] == "03. Sigur Rós - Hoppípolla.flac"
+    assert detail["file"]["format"] == "FLAC"
+    assert detail["file"]["size_bytes"] == 30_000_000
 
 
 def test_users_see_their_own_and_only_admins_see_everyone(env: Env) -> None:
@@ -166,3 +172,24 @@ def test_the_queue_opens_with_the_users_own_defaults(env: Env) -> None:
     assert (
         env.alice.get("/api/downloads", params={"state": ""}).json()["page_size"] == 10
     )
+
+
+def test_download_is_importing_until_indexed(env: Env) -> None:
+    pick(env.alice, [("alice_peer", TAKK)])
+    download = env.alice.get("/api/downloads").json()["items"][0]
+    with env.db.transaction(write=True) as conn:
+        DownloadsStore().complete(conn, download["id"], "test.flac", 100)
+    importing = env.alice.get("/api/downloads", params={"state": "importing"}).json()
+    assert importing["total"] == 1
+    assert importing["items"][0]["state"] == "importing"
+    assert (
+        env.alice.get("/api/downloads", params={"state": "completed"}).json()["total"]
+        == 0
+    )
+    files = FilesStore()
+    with env.db.transaction(write=True) as conn:
+        [file] = files.in_state(conn, "downloaded")
+        files.set_state(conn, file.id, "indexed", 101)
+    done = env.alice.get("/api/downloads", params={"state": "completed"}).json()
+    assert done["total"] == 1
+    assert done["items"][0]["state"] == "completed"

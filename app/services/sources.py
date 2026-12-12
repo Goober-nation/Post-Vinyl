@@ -35,25 +35,32 @@ class SourcePreferences:
         db: Database,
         configured: dict[str, tuple[str, ...]],
         clock: Callable[[], float] = time.time,
+        download_providers: Callable[[], tuple[str, ...]] | None = None,
     ) -> None:
         self._db = db
         self._configured = configured
         self._clock = clock
+        self._download_providers = download_providers
         self._users = UsersStore()
 
     def configured(self, kind: str) -> tuple[str, ...]:
+        if kind == "download" and self._download_providers is not None:
+            return self._download_providers()
         return self._configured.get(kind, ())
 
     def for_user(self, user_id: int, kind: str) -> list[str]:
         """The user's enabled sources of ``kind``, most preferred first."""
+        order, off = self.selection(user_id, kind)
+        return [s for s in order if s not in off]
+
+    def selection(self, user_id: int, kind: str) -> tuple[list[str], list[str]]:
         configured = self.configured(kind)
         with self._db.transaction() as conn:
             pref = self._users.get_setting(conn, user_id, f"sources.{kind}")
-        order, off_list = _parse(pref)
+        order, off = _parse(pref)
         placed = [s for s in order if s in configured]
         ordered = placed + [s for s in configured if s not in placed]
-        off = set(off_list)
-        return [s for s in ordered if s not in off]
+        return ordered, [s for s in ordered if s in off]
 
     def is_on(self, user_id: int, kind: str, source: str) -> bool:
         return source in self.for_user(user_id, kind)

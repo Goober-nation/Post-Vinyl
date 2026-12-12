@@ -173,10 +173,10 @@ export function slider(label: string, value: number, min: number, max: number, s
 }
 
 /** Setting row: label and help on the left, the control on the right. */
-export function setting(label: string, help: string, control: Node, restart = false): HTMLElement {
+export function setting(label: string, help: string, control: Node, restart = false, stacked = false): HTMLElement {
   return h(
     "div",
-    { class: "setting" },
+    { class: stacked ? "setting setting-stacked" : "setting" },
     h(
       "div",
       {},

@@ -196,6 +196,22 @@ def test_the_whole_library_is_listed_with_our_records_where_we_have_them(
     assert env.bob.get("/api/library/files", params={"q": "zzz"}).json()["total"] == 0
 
 
+def test_library_is_sorted_newest_first_before_pagination(env: Env) -> None:
+    older = env.nd.songs[nd_id(HAND_ADDED)]
+    env.nd.songs[older.id] = replace(older, title="A first", created_at="2026-10-01")
+    env.nd.songs["newest"] = replace(
+        older,
+        id="newest",
+        title="Z last",
+        created_at="2026-12-01",
+    )
+    first = env.bob.get("/api/library/files", params={"page_size": 1}).json()
+    second = env.bob.get(
+        "/api/library/files", params={"page": 2, "page_size": 1}
+    ).json()
+    assert [first["items"][0]["id"], second["items"][0]["id"]] == ["newest", older.id]
+
+
 # ------------------------------------------------------------ covers (#126)
 
 
@@ -261,7 +277,9 @@ def test_a_failed_tagging_is_flagged_and_retried_from_the_file_name(env: Env) ->
         UsersStore().set_lb_token(conn, env.alice_id, env.box.encrypt("good"))
     assert env.alice.get("/api/library/files").json()["items"][0]["tag_failed"]
     sid = song_id(env)
-    assert env.bob.post(f"/api/library/files/{sid}/retag", headers=SAME).status_code == 403
+    assert (
+        env.bob.post(f"/api/library/files/{sid}/retag", headers=SAME).status_code == 403
+    )
     url = f"/api/library/files/{sid}/retag"
     assert env.alice.post(url, headers=SAME).status_code == 422  # names no artist
     assert (env.library / HAND_ADDED).exists()

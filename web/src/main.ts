@@ -6,7 +6,7 @@ import { loginPage } from "./login";
 import { searchPage } from "./search";
 import { slskdPage } from "./slskd";
 import { listenbrainzPage } from "./listenbrainz";
-import { downloadsPage, watchDownloads } from "./downloads";
+import { activeDownloads, downloadsPage, watchDownloads } from "./downloads";
 import { filesPage } from "./files";
 import { settingsPage } from "./settings";
 import { adminPage } from "./admin";
@@ -21,7 +21,6 @@ const TABS: Tab[] = [
   { path: "search", label: "Search" },
   { path: "slskd", label: "slskd" },
   { path: "listenbrainz", label: "ListenBrainz" },
-  { path: "downloads", label: "Downloads" },
   { path: "files", label: "Files" },
   { path: "settings", label: "Settings" },
   { path: "admin", label: "Admin", adminOnly: true },
@@ -34,6 +33,12 @@ let me: Schemas["Me"] | null = null;
 
 function currentTab(): Tab {
   const path = location.hash.replace(/^#\/?/, "").split("?")[0];
+  if (path === "downloads") {
+    const query = new URLSearchParams(location.hash.split("?")[1] ?? "");
+    query.set("view", "downloads");
+    history.replaceState(null, "", `#/files?${query}`);
+    return TABS.find((t) => t.path === "files")!;
+  }
   if (import.meta.env.DEV && path === KIT.path) return KIT;
   return TABS.find((t) => t.path === path) ?? TABS[0];
 }
@@ -104,8 +109,10 @@ function content(tab: Tab): HTMLElement {
   if (tab.path === "search") return searchPage();
   if (tab.path === "slskd") return slskdPage();
   if (tab.path === "listenbrainz") return listenbrainzPage();
-  if (tab.path === "downloads" && me) return downloadsPage(me);
-  if (tab.path === "files" && me) return filesPage(me);
+  if (tab.path === "files" && me) {
+    const view = new URLSearchParams(location.hash.split("?")[1]).get("view");
+    return view === "downloads" ? downloadsPage(me) : filesPage(me, activeDownloads());
+  }
   if (tab.path === "settings" && me) return settingsPage(me);
   if (tab.path === "admin") return adminPage();
   return searchPage(); // every tab is routed above; the first one is the fallback

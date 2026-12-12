@@ -2,8 +2,8 @@
 
 The source is the user's first enabled one in ``sources.download`` order
 (config + their preferences, ``services/sources.py``). With none enabled the
-request waits in its state, nothing is written (user, 2026-10-29). Falling
-back to the next source after a ``notFound`` is not built.
+request waits in its state. The provider queue filters out completed attempts
+and defers temporary failures until their retry time.
 
 ``status`` reads what the source wrote (the request's ``track_state`` and its
 newest ``downloads`` row); dispatch never changes either.
@@ -18,6 +18,8 @@ from dataclasses import dataclass
 
 from app.core import states
 from app.services.download_source import DownloadSource
+from app.services.mornye_source import MornyeSource
+from app.services.provider_queue import ProviderQueue
 from app.services.requests import RequestNotFound
 from app.services.sources import SourcePreferences
 from app.stores.database import Database
@@ -71,9 +73,13 @@ class DownloadDispatch(DownloadDispatchBase):
         sources: SourcePreferences,
         download_sources: list[DownloadSource],
         paused: Callable[[], bool] = lambda: False,
+        provider_queue: ProviderQueue | None = None,
+        mornye: MornyeSource | None = None,
     ) -> None:
         self._db = db
         self._paused = paused
+        self._provider_queue = provider_queue
+        self._mornye = mornye
         self._prefs = sources
         self._sources = {s.source: s for s in download_sources}
         self._requests = RequestsStore()
@@ -93,7 +99,19 @@ class DownloadDispatch(DownloadDispatchBase):
         if self._paused():  # an admin paused the queue (#111): wait, redispatch resumes
             log.debug("request %s waits: the queue is paused", request_id)
             return None
-        names = self._prefs.for_user(user_id, "download")
+        if self._provider_queue is not None and req.source != "slskd":
+            with self._db.transaction() as conn:
+                names = self._provider_queue.candidates(conn, req.id, user_id)
+        else:
+            names = self._prefs.for_user(user_id, "download")
+        if req.source == "slskd" and self._provider_queue is not None:
+            names = [name for name in names if name == "slskd"]
+        if names and names[0] not in self._sources and self._mornye is not None:
+            if not self._mornye.start(names[0], req, song):
+                raise NotStartable(
+                    f"request {request_id} was started or its provider changed"
+                )
+            return "yandex" if names[0] == "yandex" else f"mornye:{names[0]}"
         source = next((self._sources[n] for n in names if n in self._sources), None)
         if source is None:
             log.info("request %s waits: no download source enabled", request_id)
@@ -140,6 +158,7 @@ class DownloadDispatch(DownloadDispatchBase):
         with self._db.transaction(write=True) as conn:
             stuck = self._requests.in_state(conn, "searching")
             for req in stuck:
+                self._downloads.cancel_mornye(conn, req.id)
                 self._requests.set_track_state(
                     conn, req.id, states.release(req.track_state), expected="searching"
                 )

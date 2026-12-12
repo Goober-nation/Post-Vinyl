@@ -143,14 +143,21 @@ class FakeNavidromeClient(NavidromeClientBase):
         return next((s for s in self.songs.values() if s.path == path), None)
 
     def list_songs(
-        self, session: Session, query: str, start: int, end: int
+        self,
+        session: Session,
+        query: str,
+        start: int,
+        end: int,
+        *,
+        newest: bool = False,
     ) -> tuple[list[Song], int]:
         self._check(session)
         q = query.lower()
         hits = sorted(
             (s for s in self.songs.values()
              if q in f"{s.title} {s.album} {s.artist}".lower()),
-            key=lambda s: s.title.lower(),
+            key=lambda s: s.created_at if newest else s.title.lower(),
+            reverse=newest,
         )  # fmt: skip
         return hits[start:end], len(hits)
 

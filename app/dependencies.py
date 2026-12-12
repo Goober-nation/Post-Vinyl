@@ -12,6 +12,7 @@ from app.services.auth import AuthServiceBase
 from app.services.catalog import CatalogServiceBase
 from app.services.credentials import CredentialsServiceBase
 from app.services.dispatch import DownloadDispatchBase
+from app.services.download_providers import DownloadProvidersBase
 from app.services.downloads import DownloadsServiceBase
 from app.services.library import LibraryServiceBase
 from app.services.pulls import PullServiceBase
@@ -44,6 +45,7 @@ class Core:
     workers: CoreLoopWorkers | None = None
     pulls: PullServiceBase | None = None
     status: StatusServiceBase | None = None
+    download_providers: DownloadProvidersBase | None = None
 
 
 def need(service: T | None, what: str) -> T:

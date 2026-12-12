@@ -21,6 +21,7 @@ import threading
 
 from app.core import states
 from app.services.download_source import DownloadSource
+from app.services.provider_queue import ProviderQueue
 from app.services.slskd_download import SlskdDownloader
 from app.services.slskd_search import SlskdSearcher
 from app.stores.database import Database
@@ -40,8 +41,10 @@ class SlskdSource(DownloadSource):
         db: Database,
         searcher: SlskdSearcher,
         downloader: SlskdDownloader | None = None,
+        provider_queue: ProviderQueue | None = None,
     ) -> None:
         self._db = db
+        self._provider_queue = provider_queue
         self._searcher = searcher
         self._downloader = downloader  # None: search only (tests)
         self._requests = RequestsStore()
@@ -105,15 +108,22 @@ class SlskdSource(DownloadSource):
             else states.release("searching")
         )
         with self._db.transaction(write=True) as conn:
-            moved = self._requests.set_track_state(
-                conn, request.id, new, expected="searching"
-            )
+            if give_up and self._provider_queue is not None:
+                moved = self._provider_queue.failed(
+                    conn, request.id, self.source, "searching", new
+                )
+            else:
+                moved = self._requests.set_track_state(
+                    conn, request.id, new, expected="searching"
+                )
             fresh = self._requests.get(conn, request.id)
         if not moved or fresh is None:
             return  # dropped meanwhile
         if give_up:
             log.error(
-                "request %s ended notFound after %d crashes", request.id, MAX_CRASHES
+                "request %s stopped Soulseek search after %d crashes",
+                request.id,
+                MAX_CRASHES,
             )
             return
         self.start(fresh, song)

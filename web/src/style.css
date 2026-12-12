@@ -337,6 +337,13 @@
     @apply grid grid-cols-1 gap-2 border-b border-line py-4 md:grid-cols-[1fr_280px] md:gap-6;
   }
 
+  .setting.setting-stacked {
+    @apply grid-cols-1 gap-3;
+  }
+  .setting-stacked ol[aria-label] {
+    @apply max-w-sm;
+  }
+
   /* Search and slskd tabs: the column stays centred on the window; from xl up the rail
      is fixed to the window's right edge and the column narrows to clear it */
   .center-main {

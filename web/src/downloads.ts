@@ -2,10 +2,10 @@
 // while the tab is open, with live progress; a picked download's attempts in
 // the rail with next peer / drop / re-request; the queue's pause for admins;
 // the bottom bar shows what is downloading now. What is shown lives in the
-// hash (#/downloads?state=…&page=…&everyone=1&id=…).
+// hash (#/files?state=…&page=…&everyone=1&id=…).
 import { ApiError, api, type Schemas } from "./api";
 import { h } from "./dom";
-import { coverUrl } from "./files";
+import { coverUrl, fileViews } from "./files";
 import { button, closeButton, confirm, cover, filters, kv, pageHead, pager, pageSize, paged, railSection, row, state, toast, type Tone } from "./ui";
 
 const WATCH_MS = 5_000;
@@ -19,12 +19,13 @@ const STATES: [string, string][] = [
   ["", "All"],
   ["downloading", "Downloading"],
   ["queued", "Queued"],
+  ["importing", "Importing"],
   ["failed", "Failed"],
   ["completed", "Done"],
   ["cancelled", "Dropped"],
 ];
-const TONE: Record<string, Tone> = { downloading: "live", queued: "wait", completed: "ok", failed: "err", cancelled: "idle" };
-const LABEL: Record<string, string> = { downloading: "Downloading", queued: "Queued", completed: "Done", failed: "Failed", cancelled: "Dropped" };
+const TONE: Record<string, Tone> = { downloading: "live", queued: "wait", importing: "live", completed: "ok", failed: "err", cancelled: "idle" };
+const LABEL: Record<string, string> = { downloading: "Downloading", queued: "Queued", importing: "Importing", completed: "Done", failed: "Failed", cancelled: "Dropped" };
 
 function params(): URLSearchParams {
   return new URLSearchParams(location.hash.split("?")[1] ?? "");
@@ -32,7 +33,7 @@ function params(): URLSearchParams {
 function go(change: Record<string, string>): void {
   const p = params();
   for (const [k, v] of Object.entries(change)) v ? p.set(k, v) : p.delete(k);
-  location.hash = `#/downloads?${p}`;
+  location.hash = `#/files?${p}`;
 }
 
 // opens or closes a row's details in place: the hash follows without a redraw,
@@ -60,7 +61,9 @@ export function downloadsPage(me: Me): HTMLElement {
   if (stateFilter !== null) drawTabs(stateFilter === "all" ? "" : stateFilter);
   else void api<Record<string, unknown>>("GET", "/api/me/settings").then((s) => drawTabs(String(s["downloads.state"] ?? "")), () => drawTabs(""));
   const head = pageHead(
-    "Downloads",
+    "Files",
+  );
+  const controls = h("div", { class: "mb-3 flex flex-wrap items-center gap-3" },
     stateTabs,
     h(
       "label",
@@ -77,7 +80,7 @@ export function downloadsPage(me: Me): HTMLElement {
   const el = h(
     "div",
     {},
-    h("div", { class: "center-main" }, head, list, pages, notFound),
+    h("div", { class: "center-main" }, head, fileViews(true), controls, list, pages, notFound),
     h("aside", { class: "side-rail rail" }, detail, queueRail(me)),
     bar,
   );
@@ -87,7 +90,7 @@ export function downloadsPage(me: Me): HTMLElement {
     const q = params();
     if (id) q.set("id", String(id));
     else q.delete("id");
-    history.replaceState(null, "", `#/downloads?${q}`);
+    history.replaceState(null, "", `#/files?${q}`);
     list.querySelectorAll<HTMLElement>(".row").forEach((r) => r.classList.toggle("selected", r.dataset.id === String(id)));
     if (id) void showDetail(detail, id).then(() => innerWidth < 1280 && detail.scrollIntoView({ behavior: "smooth" }));
     else detail.replaceChildren();
@@ -243,17 +246,34 @@ async function showDetail(el: HTMLElement, id: number): Promise<void> {
       }, kind);
     const running = it.state === "downloading" || it.state === "queued";
     const ended = it.state === "failed" || it.state === "cancelled";
+    const names: Record<string, string> = { slskd: "Soulseek", yandex: "Yandex Music", soundcloud: "SoundCloud", jiosaavn: "JioSaavn" };
+    const sourceId = it.source.replace(/^mornye:/, "");
+    const source = names[sourceId] ?? sourceId;
+    const metadata: [string, string | HTMLElement][] = [["Source", source]];
+    const file = d.file;
+    if (file?.album) metadata.push(["Album", file.album]);
+    if (file?.duration_s) {
+      const seconds = Math.round(file.duration_s);
+      metadata.push(["Duration", `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`]);
+    }
+    if (file?.filename) metadata.push(["File", h("span", { class: "break-all", title: file.filename }, file.filename)]);
+    if (file?.format) metadata.push(["Format", file.format]);
+    if (file?.size_bytes) metadata.push(["Size", mb(file.size_bytes)]);
+    if (file?.bitrate_kbps) metadata.push(["Bitrate", `${file.bitrate_kbps} kbps`]);
+    if (it.current) metadata.push(["Peer", it.current.username]);
+    const progress = progressText(it);
+    if (progress) metadata.push(["Progress", progress]);
     el.replaceChildren(
       railSection(
         "Selected",
         close,
         h("div", { class: "flex items-start" }, h("div", { class: "min-w-0" }, h("div", { class: "cat" }, `PV-${String(it.request_id).padStart(4, "0")}`), h("div", { class: "title" }, it.title ?? "…"), h("div", { class: "sub" }, it.artist ?? ""))),
         h("div", { class: "my-3" }, state(LABEL[it.state] ?? it.state, TONE[it.state] ?? "idle")),
-        it.current && kv([["Peer", h("span", { class: "font-mono" }, it.current.username)], ["Attempt", `${it.attempts}`], ["Progress", progressText(it) || "—"], ...(it.progress?.size ? [["Size", mb(it.progress.size)] as [string, string]] : [])]),
+        kv(metadata),
         h(
           "div",
           { class: "mt-4 flex flex-wrap gap-2" },
-          running && act("Next peer", () => api("POST", `/api/downloads/${id}/next-peer`), "Trying the next peer."),
+          running && it.source === "slskd" && act("Next peer", () => api("POST", `/api/downloads/${id}/next-peer`), "Trying the next peer."),
           running &&
             button("Drop", async () => {
               if (!(await confirm(`Drop “${it.title ?? "this download"}”? The running transfer is cancelled.`, "Drop"))) return;
@@ -268,7 +288,7 @@ async function showDetail(el: HTMLElement, id: number): Promise<void> {
           ended && act("Request again", () => api("POST", `/api/requests/${it.request_id}/re-request`), "Requested again.", "primary"),
         ),
       ),
-      railSection(
+      d.attempts.length > 0 ? railSection(
         `Attempts · ${d.attempts.length}`,
         ...d.attempts.map((a) =>
           h(
@@ -278,7 +298,7 @@ async function showDetail(el: HTMLElement, id: number): Promise<void> {
             h("div", { class: "sub font-mono", title: a.filename }, a.filename.split(/[\\/]/).slice(-2).join("/")),
           ),
         ),
-      ),
+      ) : "",
     );
   } catch (e) {
     el.replaceChildren(h("div", { role: "alert", class: "alert alert-error mb-4" }, e instanceof ApiError ? e.message : "Can't reach Post-Vinyl."));
@@ -306,6 +326,35 @@ function queueRail(me: Me): HTMLElement {
   draw(null);
   if (me.is_admin) void api<Schemas["QueueState"]>("GET", "/api/admin/queue").then((r) => draw(r.paused), () => {});
   return holder;
+}
+
+export function activeDownloads(): HTMLElement {
+  const panel = h("section", { class: "mb-4", hidden: true, "aria-label": "Active downloads" });
+  let previous = "";
+  const refresh = async () => {
+    try {
+      const pages = await Promise.all(["downloading", "importing", "queued"].map((status) =>
+        api<Schemas["QueuePage"]>("GET", `/api/downloads?state=${status}&page_size=5`)));
+      const active = pages.flatMap((page) => page.items).sort((a, b) => b.id - a.id).slice(0, 5);
+      const signature = JSON.stringify(active);
+      if (signature !== previous) {
+        previous = signature;
+        panel.hidden = !active.length;
+        panel.replaceChildren(h("h2", { class: "rail-title" }, "Active downloads"),
+          ...active.map((item) => h("a", {
+            class: "flex items-center justify-between gap-3 border-b border-line py-2",
+            href: `#/files?view=downloads&state=all&id=${item.id}`,
+          }, h("span", { class: "min-w-0 truncate" }, item.title ?? `Request ${item.request_id}`,
+            item.artist ? h("span", { class: "text-muted" }, ` · ${item.artist}`) : ""),
+          state(LABEL[item.state], TONE[item.state]))));
+      }
+    } catch {
+      // The next poll retries; the full downloads view reports errors.
+    }
+    if (panel.isConnected) setTimeout(() => void refresh(), WATCH_MS);
+  };
+  void refresh();
+  return panel;
 }
 
 /** Toast each of the user's downloads as it starts, on any tab, while `owner` is on the page. */

@@ -16,6 +16,8 @@ from dataclasses import dataclass
 
 from app.core import states
 from app.stores.database import Database
+from app.stores.download_providers import ProviderAttemptsStore
+from app.stores.downloads import DownloadsStore
 from app.stores.requests import Request, RequestsStore
 from app.stores.songs import SongsStore
 
@@ -129,6 +131,10 @@ class RequestService(RequestServiceBase):
                 conn, request_id, new, expected=req.track_state
             ):
                 raise StateChanged(f"request {request_id} changed meanwhile")
+            if new in {"dropped", "reRequested"}:
+                DownloadsStore().cancel_mornye(conn, request_id)
+            if new == "reRequested":
+                ProviderAttemptsStore().clear(conn, request_id)
             moved = self._requests.get(conn, request_id)
         assert moved is not None
         return moved

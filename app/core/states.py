@@ -24,9 +24,20 @@ TRACK_TRANSITIONS: dict[str, frozenset[str]] = {
     "requested": frozenset({"searching", "dropped"}),
     "reRequested": frozenset({"searching", "dropped"}),
     # → requested: released after a crash or an app restart (user, 2026-10-29)
-    "searching": frozenset({"found", "notFound", "dropped", "requested"}),
+    "searching": frozenset(
+        {"found", "notFound", "notDownloaded", "badDownload", "dropped", "requested"}
+    ),
     "found": frozenset({"midDownload", "dropped"}),
-    "midDownload": frozenset({"downloaded", "notDownloaded", "badDownload", "dropped"}),
+    "midDownload": frozenset(
+        {
+            "downloaded",
+            "notFound",
+            "notDownloaded",
+            "badDownload",
+            "dropped",
+            "requested",
+        }
+    ),
     **{s: frozenset({"reRequested"}) for s in _ENDED},
 }
 
@@ -80,6 +91,8 @@ def start_search(old: str) -> str:  # search service
 
 def release(old: str) -> str:  # download source / dispatch: crash or restart
     """``searching`` → ``requested``: the work stopped before a result."""
+    if old != "searching":
+        raise IllegalTransition("track_state", old, "requested")
     return track(old, "requested")
 
 
@@ -98,6 +111,10 @@ def download_done(old: str) -> str:  # download service
 def download_failed(old: str, *, bad: bool) -> str:  # download service
     """``bad``: the transfer ended badly; otherwise no candidate got the file."""
     return track(old, "badDownload" if bad else "notDownloaded")
+
+
+def provider_outcome(old: str, new: str) -> str:
+    return track(old, new)
 
 
 def file_verified(old: str) -> str:  # files service

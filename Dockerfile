@@ -1,4 +1,4 @@
-# The frontend (#119): Node only builds it; neither Node nor node_modules ships.
+# The frontend assets are built separately from the service.
 FROM node:22-slim AS web
 
 WORKDIR /web
@@ -13,13 +13,21 @@ FROM python:3.12-slim AS builder
 WORKDIR /app
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
+RUN pip install --no-cache-dir --prefix=/install -r requirements.txt mornye==2.3.6 \
+    "yandex-music-downloader @ https://codeload.github.com/llistochek/yandex-music-downloader/zip/fba75fef00720bda801d6cc71de6038818f5c29b"
 
 
 FROM python:3.12-slim AS runtime
 
 WORKDIR /app
 
+# Mornye validates the audio and remuxes provider output with FFmpeg.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ffmpeg \
+    && rm -rf /var/lib/apt/lists/*
+
+# Mornye's JavaScript extensions run in an upstream Node bridge.
+COPY --from=web /usr/local/bin/node /usr/local/bin/node
 COPY --from=builder /install /usr/local
 COPY app/ ./app/
 COPY post-vinyl.example.yaml entrypoint.sh ./
@@ -31,6 +39,7 @@ COPY --from=web /web/dist ./web/dist/
 ENV PUID=1000 \
     PGID=1000 \
     PYTHONUNBUFFERED=1 \
+    MORNYE_DATA_DIR=/postvinyl/data/mornye \
     PV_DB_PATH=/postvinyl/data/post-vinyl.db \
     PV_CONFIG_PATH=/postvinyl/config/post-vinyl.yaml
 

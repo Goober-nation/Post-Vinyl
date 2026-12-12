@@ -117,8 +117,8 @@ ListenBrainz token (`409`).
 
 | Call | Who | Takes | Answers |
 |---|---|---|---|
-| `GET /api/downloads` | user | `state?` (`""` = all), `everyone?` (admins), `page`, `page_size?` | newest first: song, `track_state`, `state` (`queued`, `downloading`, `completed`, `failed`, `cancelled`), `attempts`, the running attempt (peer, peer path, rank), `library_id` (the song's Navidrome id once its file is indexed: its cover) and its live `progress` (`state`, `bytes_transferred`, `size`, `average_speed`, `place_in_queue`). Without `state` / `page_size` the user's own defaults apply |
-| `GET /api/downloads/{download_id}` | owner, admin | | the same, every attempt with its `outcome`, and the peer is asked its queue place when the transfer waits in it |
+| `GET /api/downloads` | user | `state?` (`""` = all), `everyone?` (admins), `page`, `page_size?` | newest first: song, `track_state`, `state` (`queued`, `downloading`, `importing`, `completed`, `failed`, `cancelled`), `attempts`, the running attempt (peer, peer path, rank), `library_id` (the song's Navidrome id once its file is indexed: its cover) and its live `progress` (`state`, `bytes_transferred`, `size`, `average_speed`, `place_in_queue`). Without `state` / `page_size` the user's own defaults apply |
+| `GET /api/downloads/{download_id}` | owner, admin | | the same, file and track metadata when available, every attempt with its `outcome`, and the peer is asked its queue place when the transfer waits in it |
 | `POST /api/downloads/{download_id}/next-peer` | owner, admin | | skips the running peer (not counted against it) and queues the next one; `409` when nothing is running |
 | `GET /api/admin/queue` | admin | | `{paused}` |
 | `POST /api/admin/queue/pause` | admin | | no new searches, downloads or picks start; running downloads carry on; kept across restarts |
@@ -169,3 +169,6 @@ keys; all are checked before any is stored (`422` names the first that doesn't f
 | `PUT /api/me/settings` | user | `{changes: {key: value}}` | the new values; they apply at once |
 | `GET /api/admin/settings` | admin | | `{values, restart_pending}`: the config file's values and which of them the running app doesn't use yet |
 | `PUT /api/admin/settings` | admin | `{changes: {key: value}}` | the same. Written to the config file: only the changed lines, comments kept, a backup made next to it; applies at the next restart. Folders aren't editable (they match the Docker mounts) |
+| `GET /api/admin/download-providers` | admin | | `{providers: [{id, enabled, config}]}`, highest priority first |
+| `PUT /api/admin/download-providers` | admin | the complete ordered list in the same format | `204`; saves immediately. Include `slskd` once with `config: null`. |
+| `PUT /api/admin/download-providers/order` | admin | `{order: [id], off: [id]}` | `204`; saves priority and activation immediately |

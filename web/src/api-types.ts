@@ -982,6 +982,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/download-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Providers */
+        get: operations["get_providers_api_admin_download_providers_get"];
+        /** Save Providers */
+        put: operations["save_providers_api_admin_download_providers_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1113,6 +1131,22 @@ export interface components {
             item: components["schemas"]["QueueItem"];
             /** Attempts */
             attempts: components["schemas"]["AttemptView"][];
+            file?: components["schemas"]["DownloadFile"] | null;
+        };
+        /** DownloadFile */
+        DownloadFile: {
+            /** Album */
+            album: string | null;
+            /** Duration S */
+            duration_s: number | null;
+            /** Filename */
+            filename: string | null;
+            /** Format */
+            format: string | null;
+            /** Size Bytes */
+            size_bytes: number | null;
+            /** Bitrate Kbps */
+            bitrate_kbps?: number | null;
         };
         /** FileView */
         FileView: {
@@ -1363,6 +1397,25 @@ export interface components {
             average_speed: number;
             /** Place In Queue */
             place_in_queue: number | null;
+        };
+        /** ProviderList */
+        ProviderList: {
+            /** Providers */
+            providers: components["schemas"]["ProviderSettings"][];
+        };
+        /** ProviderSettings */
+        ProviderSettings: {
+            /** Id */
+            id: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Config */
+            config?: {
+                [key: string]: string | number | boolean | null;
+            } | null;
         };
         /** PullOut */
         PullOut: {
@@ -3601,6 +3654,57 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["InstallView"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_providers_api_admin_download_providers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProviderList"];
+                };
+            };
+        };
+    };
+    save_providers_api_admin_download_providers_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProviderList"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

@@ -18,9 +18,11 @@ from app.clients.catalog import CatalogSource
 from app.clients.coverart import CoverArtClient
 from app.clients.deezer import DeezerClient
 from app.clients.listenbrainz import ListenBrainzClient
+from app.clients.mornye import MornyeClient
 from app.clients.musicbrainz import MusicBrainzClient
 from app.clients.navidrome import NavidromeClient, NavidromeClientBase
 from app.clients.slskd import SlskdClient
+from app.clients.yandex import ConfiguredDownloadClient, YandexCatalog
 from app.config import Settings
 from app.dependencies import Core
 from app.middleware import make_guard
@@ -41,12 +43,15 @@ from app.services.auth import AuthService, AuthServiceBase
 from app.services.catalog import CatalogService
 from app.services.credentials import CredentialsService
 from app.services.dispatch import DownloadDispatch
+from app.services.download_providers import DownloadProviders
 from app.services.downloads import DownloadsService
 from app.services.encryption import SecretBox
 from app.services.files import FilesService
 from app.services.library import LibraryService
+from app.services.mornye_source import MornyeSource
 from app.services.pipeline import FilePipeline
 from app.services.playlists import PlaylistService
+from app.services.provider_queue import ProviderQueue
 from app.services.pulls import PullService
 from app.services.queue_pause import QueuePause
 from app.services.requests import RequestService
@@ -68,16 +73,42 @@ def build_core(
     settings: Settings, db: Database, nd: NavidromeClientBase, box: SecretBox
 ) -> Core:
     """Every client and service, built once; the same graph the live loop test runs."""
-    prefs = SourcePreferences(db, settings.sources)
+    providers = DownloadProviders(
+        db, box, "slskd" in settings.sources.get("download", ())
+    )
+    prefs = SourcePreferences(
+        db, settings.sources, download_providers=providers.enabled_ids
+    )
     mb, deezer, caa = MusicBrainzClient(), DeezerClient(), CoverArtClient()
-    catalogs: list[CatalogSource] = [mb, deezer]
+    yandex = YandexCatalog(providers.yandex_token)
+    catalogs: list[CatalogSource] = [mb, deezer, yandex]
     slskd = SlskdClient(settings.slskd_url, settings.slskd_api_key)
     pause = QueuePause(db)
     gate = SlskdGate(slskd, settings.slskd, paused=pause.paused)
-    searcher = SlskdSearcher(db, slskd, gate)
-    downloader = SlskdDownloader(db, slskd, searcher, settings.slskd)
+    provider_queue = ProviderQueue(providers, prefs)
+    searcher = SlskdSearcher(db, slskd, gate, provider_queue=provider_queue)
+    downloader = SlskdDownloader(
+        db,
+        slskd,
+        searcher,
+        settings.slskd,
+        provider_queue=provider_queue,
+    )
+    mornye = MornyeSource(
+        db,
+        ConfiguredDownloadClient(
+            MornyeClient(Path(db.path).parent / "mornye" / "extensions")
+        ),
+        provider_queue,
+        Path(settings.files.music_dir) / settings.files.slskd_downloads_dir,
+    )
     dispatch = DownloadDispatch(
-        db, prefs, [SlskdSource(db, searcher, downloader)], paused=pause.paused
+        db,
+        prefs,
+        [SlskdSource(db, searcher, downloader, provider_queue=provider_queue)],
+        paused=pause.paused,
+        provider_queue=provider_queue,
+        mornye=mornye,
     )
     files = FilesService(db, nd, box, settings.files)
     lb = ListenBrainzClient()
@@ -92,7 +123,11 @@ def build_core(
         db,
         prefs,
         catalogs,
-        covers={"deezer": deezer.cover, "musicbrainz": caa.thumb},
+        covers={
+            "deezer": deezer.cover,
+            "musicbrainz": caa.thumb,
+            "yandex": yandex.cover,
+        },
         listenbrainz=lb,
     )
     requests = RequestService(db)
@@ -111,7 +146,9 @@ def build_core(
         SlskdTab(
             db, slskd, gate, searcher, downloader, paused=pause.paused, sources=prefs
         ),
-        DownloadsService(db, slskd, downloader, sources=prefs),
+        DownloadsService(
+            db, slskd, downloader, sources=prefs, library_song=files.library_song
+        ),
         pause,
         library,
         AdminService(db, nd, box, pulls.stop_user),
@@ -135,6 +172,7 @@ def build_core(
                 Check("deezer", "Deezer", deezer.ping, ("catalog", "deezer")),
             ],
         ),
+        download_providers=providers,
     )
 
 

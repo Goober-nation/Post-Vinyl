@@ -157,7 +157,7 @@ class LibraryService(LibraryServiceBase):
         page, page_size = clamp_page(page, page_size)
         start = (page - 1) * page_size
         songs, total = self._files.library_page(" ".join(query.split()), start,
-                                                start + page_size)  # fmt: skip
+                                                start + page_size, newest=True)  # fmt: skip
         recs = self._files.records([s.id for s in songs])
         failed = self._files.tag_failed([r.id for r in recs.values()])
         return LibraryPage([item(s, recs.get(s.id), failed) for s in songs], total,

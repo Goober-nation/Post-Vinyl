@@ -103,6 +103,7 @@ class Song:
     has_cover: bool = False  # Navidrome found art for it (embedded or a folder image)
     bitrate: int = 0  # kbps; 0 when unknown
     release_id: str = ""  # MusicBrainz release, "" when untagged
+    created_at: str = ""
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,13 @@ class NavidromeClientBase(ABC):
 
     @abstractmethod
     def list_songs(
-        self, session: Session, query: str, start: int, end: int
+        self,
+        session: Session,
+        query: str,
+        start: int,
+        end: int,
+        *,
+        newest: bool = False,
     ) -> tuple[list[Song], int]:
         """The library, by title; ``query`` matches title, album and artists.
         Returns rows ``start``..``end`` (exclusive) and the total."""
@@ -223,6 +230,7 @@ def parse_song(raw: dict[str, Any]) -> Song:
         has_cover=bool(raw.get("hasCoverArt")),
         bitrate=int(raw.get("bitRate") or 0),
         release_id=raw.get("mbzAlbumId") or "",
+        created_at=raw.get("createdAt") or "",
     )
 
 
@@ -413,12 +421,18 @@ class NavidromeClient(NavidromeClientBase):
         return parse_song(self._native(session, f"/song/{song_id}"))
 
     def list_songs(
-        self, session: Session, query: str, start: int, end: int
+        self,
+        session: Session,
+        query: str,
+        start: int,
+        end: int,
+        *,
+        newest: bool = False,
     ) -> tuple[list[Song], int]:
         # 0.64.2: the "title" filter is full text (title, album, artists);
         # the total is in X-Total-Count
-        params: dict[str, Any] = {"_start": start, "_end": end, "_sort": "title",
-                                  "_order": "ASC"}  # fmt: skip
+        params: dict[str, Any] = {"_start": start, "_end": end, "_sort": "createdAt" if newest else "title",
+                                  "_order": "DESC" if newest else "ASC"}  # fmt: skip
         if query:
             params["title"] = query
         resp = self._native_response(session, "/song", **params)

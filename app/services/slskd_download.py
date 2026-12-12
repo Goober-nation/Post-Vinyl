@@ -47,6 +47,7 @@ from app.clients.slskd import SlskdClientBase, SlskdError, Transfer
 from app.config import SlskdSettings
 from app.core import states
 from app.core.stall import stall_outcome
+from app.services.provider_queue import ProviderQueue
 from app.services.slskd_search import Candidate, SlskdSearcher
 from app.stores.database import Database
 from app.stores.downloads import DownloadsStore
@@ -102,8 +103,10 @@ class SlskdDownloader:
         settings: SlskdSettings,
         clock: Callable[[], float] = time.monotonic,
         wall_clock: Callable[[], float] = time.time,
+        provider_queue: ProviderQueue | None = None,
     ) -> None:
         self._db = db
+        self._provider_queue = provider_queue
         self._client = client
         self._searcher = searcher
         self._settings = settings
@@ -254,10 +257,15 @@ class SlskdDownloader:
             broke = self._bytes_of(last) > 0
         with self._db.transaction(write=True) as conn:
             self._downloads.set_state(conn, download_id, "failed")
-            self._requests.set_track_state(
-                conn, request_id, states.download_failed("midDownload", bad=broke),
-                expected="midDownload",
-            )  # fmt: skip
+            outcome = states.download_failed("midDownload", bad=broke)
+            if self._provider_queue is None:
+                self._requests.set_track_state(
+                    conn, request_id, outcome, expected="midDownload"
+                )
+            else:
+                self._provider_queue.failed(
+                    conn, request_id, "slskd", "midDownload", outcome
+                )
         log.info("download %s: gave up after %d attempts (%s)", download_id,
                  len(attempts), "badDownload" if broke else "notDownloaded")  # fmt: skip
 

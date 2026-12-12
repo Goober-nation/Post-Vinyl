@@ -9,11 +9,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
-from pydantic import BaseModel
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field
 
 from app.config import SchemaField
 from app.dependencies import AdminDep, CoreDep, UserDep, need
+from app.services.download_providers import ProviderSettings
 from app.services.settings import InstallView
 
 router = APIRouter(tags=["settings"])
@@ -53,3 +54,38 @@ def install(_: AdminDep, core: CoreDep) -> InstallView:
 def set_install(body: Changes, _: AdminDep, core: CoreDep) -> InstallView:
     """Written to the config file (comments kept, a backup made); applies at restart."""
     return need(core.install, "install settings").set(body.changes)
+
+
+class ProviderList(BaseModel):
+    providers: list[ProviderSettings] = Field(min_length=1, max_length=50)
+
+
+@router.get("/api/admin/download-providers")
+def get_providers(response: Response, _: AdminDep, core: CoreDep) -> ProviderList:
+    response.headers["Cache-Control"] = "no-store"
+    return ProviderList(
+        providers=need(core.download_providers, "download providers").get()
+    )
+
+
+@router.put("/api/admin/download-providers", status_code=204)
+def save_providers(body: ProviderList, _: AdminDep, core: CoreDep) -> None:
+    try:
+        need(core.download_providers, "download providers").save(body.providers)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
+class ProviderOrder(BaseModel):
+    order: list[str] = Field(min_length=1, max_length=50)
+    off: list[str] = Field(max_length=50)
+
+
+@router.put("/api/admin/download-providers/order", status_code=204)
+def reorder_providers(body: ProviderOrder, _: AdminDep, core: CoreDep) -> None:
+    try:
+        need(core.download_providers, "download providers").reorder(
+            body.order, body.off
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc

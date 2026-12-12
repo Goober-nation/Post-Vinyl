@@ -380,10 +380,18 @@ function cartRail(): HTMLElement {
       ),
     );
     const label = wanted.length === 1 ? "Request 1 song" : `Request ${wanted.length} songs`;
-    const go = () => void request(send, wanted, skipped);
-    const send = button(label, go, "primary");
+    const go = () => void request(wanted, skipped, draw);
+    const queueButton = () => {
+      const control = button(sending ? "Queuing songs…" : label, go, "primary");
+      control.disabled = sending || !wanted.length;
+      if (sending) {
+        control.setAttribute("aria-busy", "true");
+        control.prepend(h("span", { class: "loading loading-spinner loading-xs", "aria-hidden": "true" }));
+      }
+      return control;
+    };
+    const send = queueButton();
     send.classList.add("w-full", "mt-2");
-    send.disabled = sending || !wanted.length;
     const toggle = h(
       "label",
       { class: "mt-3 flex items-center gap-2 text-muted" },
@@ -404,8 +412,7 @@ function cartRail(): HTMLElement {
       "Re-download songs I already have",
     );
     // phones: the rail sits below the results, so a bar keeps the cart in reach
-    const barSend = button(label, go, "primary");
-    barSend.disabled = send.disabled;
+    const barSend = queueButton();
     const bar =
       items.length > 0 &&
       h(
@@ -445,10 +452,10 @@ function failure(r: Schemas["CartResult"] | undefined): string {
 // disabling the clicked button alone doesn't stop a second send.
 let sending = false;
 
-async function request(btn: HTMLButtonElement, items: CartEntry[], skipped: number): Promise<void> {
+async function request(items: CartEntry[], skipped: number, draw: () => void): Promise<void> {
   if (sending || !items.length) return;
   sending = true;
-  btn.disabled = true;
+  draw();
   try {
     const results = await api<Schemas["CartResult"][]>("POST", "/api/requests/batch", {
       items: items.map(({ source, track_id, origin_id }) => ({ source, track_id, origin_id })),
@@ -467,6 +474,6 @@ async function request(btn: HTMLButtonElement, items: CartEntry[], skipped: numb
   } catch (e) {
     sending = false;
     toast(e instanceof ApiError ? e.message : "Can't reach Post-Vinyl.", "err");
-    cart.replace([...cart.items()]); // redraws, buttons enabled again
+    cart.replace([...cart.items()]);
   }
 }

@@ -116,9 +116,10 @@ class UserSettings(UserSettingsBase):
         for f in self.schema():
             if f.type == "sources":
                 kind = f.key.split(".", 1)[1]
-                on = self._prefs.for_user(user_id, kind)
-                off = [s for s in self._prefs.configured(kind) if s not in on]
-                out[f.key] = {"order": on + off, "off": off}
+                order, off = self._prefs.selection(user_id, kind)
+                if kind != "download":
+                    order = [source for source in order if source not in off] + off
+                out[f.key] = {"order": order, "off": off}
             else:
                 out[f.key] = stored.get(f.key, f.default)
         return out

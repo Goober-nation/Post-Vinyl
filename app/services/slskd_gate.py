@@ -91,7 +91,12 @@ class SlskdGate:
         return state.logged_in and state.has_parent
 
     def search(
-        self, query: str, run: Search[R], responses: Callable[[R], int]
+        self,
+        query: str,
+        run: Search[R],
+        responses: Callable[[R], int],
+        *,
+        wait_for_network: bool = True,
     ) -> Ran[R]:
         """Run ``query`` once slskd is ready and the rate cap allows it."""
         with self._lock:
@@ -99,11 +104,16 @@ class SlskdGate:
             # 2026-10-29: a throttled account can still return a few)
             return self._run(
                 query, run, responses,
-                healthy_at=self._settings.throttle_check_min_responses,
+                healthy_at=self._settings.throttle_check_min_responses, wait_for_network=wait_for_network,
             )  # fmt: skip
 
     def empty_trusted(
-        self, since: float, run: Search[R], responses: Callable[[R], int]
+        self,
+        since: float,
+        run: Search[R],
+        responses: Callable[[R], int],
+        *,
+        wait_for_network: bool = True,
     ) -> bool:
         """Whether empty results from ``since`` on can be believed (see module doc)."""
         with self._lock:
@@ -115,6 +125,7 @@ class SlskdGate:
                 run,
                 responses,
                 healthy_at=s.throttle_check_min_responses,
+                wait_for_network=wait_for_network,
             )
             if responses(check.result) >= s.throttle_check_min_responses:
                 return True
@@ -132,21 +143,33 @@ class SlskdGate:
     # ------------------------------------------------------------ internals
 
     def _run(
-        self, query: str, run: Search[R], responses: Callable[[R], int], healthy_at: int
+        self,
+        query: str,
+        run: Search[R],
+        responses: Callable[[R], int],
+        healthy_at: int,
+        wait_for_network: bool,
     ) -> Ran[R]:
         while True:
             self._wait_turn()
-            self._wait_ready()
+            if wait_for_network:
+                self._wait_ready()
+            elif not self.ready():
+                raise ParentLost
             started = self._clock()
             self._starts.append(started)
             try:
                 result = run(query, self.ready)
             except ParentLost:
+                if not wait_for_network:
+                    raise
                 log.info(
                     "slskd lost readiness during search %r; running it again", query
                 )
                 continue
             if not self.ready():
+                if not wait_for_network:
+                    raise ParentLost
                 log.info("slskd not ready after search %r; running it again", query)
                 continue
             if responses(result) >= healthy_at:

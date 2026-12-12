@@ -30,6 +30,7 @@ from app.clients.slskd import PeerResponse, SearchState, SlskdClientBase, SlskdE
 from app.core import matcher, states
 from app.core.ranking import rank_peers
 from app.core.strategy import track_queries
+from app.services.provider_queue import ProviderQueue
 from app.services.slskd_gate import ParentLost, SlskdGate
 from app.stores.database import Database
 from app.stores.requests import Request, RequestsStore
@@ -164,8 +165,10 @@ class SlskdSearcher:
         clock: Callable[[], float] = time.monotonic,
         sleep: Callable[[float], None] = time.sleep,
         wall_clock: Callable[[], float] = time.time,
+        provider_queue: ProviderQueue | None = None,
     ) -> None:
         self._db = db
+        self._provider_queue = provider_queue
         self._client = client
         self._gate = gate
         self._clock = clock
@@ -238,6 +241,21 @@ class SlskdSearcher:
     def search(self, request: Request, song: Song) -> bool | None:
         """Run the ladder for a ``searching`` request; True found, False notFound,
         None when the request was moved meanwhile (e.g. dropped)."""
+        queue = self._provider_queue
+        fallback = (
+            queue is not None
+            and request.source != "slskd"
+            and any(provider != "slskd" for provider in queue.enabled(request.user_id))
+        )
+        try:
+            return self._search(request, song, fallback)
+        except ParentLost:
+            return self.finish_unavailable(request.id)
+
+    def finish_unavailable(self, request_id: int) -> bool | None:
+        return self._finish(request_id, found=False, temporary=True)
+
+    def _search(self, request: Request, song: Song, fallback: bool) -> bool | None:
         target = matcher_song(song)
         queries = track_queries(target.title, target.artist)
         if not self._still_searching(request.id):  # dropped while queued
@@ -249,7 +267,10 @@ class SlskdSearcher:
             first_empty: float | None = None
             for shape, query in queries:
                 ran = self._gate.search(
-                    query, self.run_query, lambda s: s.response_count
+                    query,
+                    self.run_query,
+                    lambda s: s.response_count,
+                    wait_for_network=not fallback,
                 )
                 with self._db.transaction(write=True) as conn:
                     current = self._requests.get(conn, request.id)
@@ -278,8 +299,11 @@ class SlskdSearcher:
                 first_empty if first_empty is not None else self._clock(),
                 self.run_query,
                 lambda s: s.response_count,
+                wait_for_network=not fallback,
             ):
                 return self._finish(request.id, found)
+            if fallback:
+                return self.finish_unavailable(request.id)
             # a throttled account blocks every request alike, so keep trying, loudly
             log.warning(
                 "request %s: empty results not trusted (lap %d); searching again",
@@ -292,9 +316,19 @@ class SlskdSearcher:
             current = self._requests.get(conn, request_id)
         return current is not None and current.track_state == "searching"
 
-    def _finish(self, request_id: int, found: bool) -> bool | None:
+    def _finish(
+        self, request_id: int, found: bool, *, temporary: bool = False
+    ) -> bool | None:
         new = states.search_done("searching", found=found)
         with self._db.transaction(write=True) as conn:
+            if not found and self._provider_queue is not None:
+                return (
+                    False
+                    if self._provider_queue.failed(
+                        conn, request_id, "slskd", "searching", new, temporary=temporary
+                    )
+                    else None
+                )
             if not self._requests.set_track_state(
                 conn, request_id, new, expected="searching"
             ):

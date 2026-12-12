@@ -47,6 +47,7 @@ def test_schema_comes_from_the_code_and_folders_are_read_only() -> None:
         "deezer",
         "musicbrainz",
         "listenbrainz",
+        "yandex",
     )
     assert (
         not schema["files.music_dir"].editable

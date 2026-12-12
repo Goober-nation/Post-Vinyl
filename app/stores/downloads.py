@@ -35,17 +35,32 @@ class QueueRow:
     library_id: str | None = None  # Navidrome's id of the song's file, once indexed
 
 
+@dataclass(frozen=True)
+class DownloadMetadata:
+    album: str | None
+    duration_s: int | None
+    file_location: str | None
+    library_id: str | None
+
+
 # the song's file as Navidrome lists it (its cover comes from there, #126)
 _LIBRARY_ID = """(SELECT f.navidrome_id FROM file_management f
                  WHERE f.song_id = r.song_id AND f.navidrome_id IS NOT NULL
                  ORDER BY f.id DESC LIMIT 1) AS library_id"""
 
-_QUEUE_SQL = """
+# Only the file produced by this download determines its import status.
+_QUEUE_STATE = """CASE WHEN d.state = 'completed' AND EXISTS (
+    SELECT 1 FROM file_management f WHERE f.song_id = r.song_id
+      AND f.source = d.source AND f.downloaded_at = d.completed_at
+      AND f.file_state IN ('downloaded', 'verified', 'tagged', 'moved')
+) THEN 'importing' ELSE d.state END"""
+
+_QUEUE_SQL = f"""
     FROM downloads d
     JOIN requests r ON r.id = d.request_id
     JOIN users u ON u.id = r.user_id
     LEFT JOIN songs s ON s.id = r.song_id
-    WHERE (:user IS NULL OR r.user_id = :user) AND (:state IS NULL OR d.state = :state)
+    WHERE (:user IS NULL OR r.user_id = :user) AND (:state IS NULL OR ({_QUEUE_STATE}) = :state)
       AND (:id IS NULL OR d.id = :id)"""
 
 
@@ -72,6 +87,14 @@ class DownloadsStore:
             raise ValueError("use complete() so the file location is set")
         conn.execute(
             "UPDATE downloads SET state = ? WHERE id = ?", (state, download_id)
+        )
+
+    def cancel_mornye(self, conn: sqlite3.Connection, request_id: int) -> None:
+        conn.execute(
+            """UPDATE downloads SET state = 'cancelled'
+               WHERE request_id = ? AND (source LIKE 'mornye:%' OR source = 'yandex')
+                 AND state IN ('queued', 'downloading')""",
+            (request_id,),
         )
 
     def complete(
@@ -110,7 +133,7 @@ class DownloadsStore:
     ) -> list[QueueRow]:
         """Newest first; ``user_id`` None = every user's."""
         rows = conn.execute(
-            f"""SELECT d.id, d.request_id, r.user_id, u.username, d.source, d.state,
+            f"""SELECT d.id, d.request_id, r.user_id, u.username, d.source, {_QUEUE_STATE} AS state,
                        d.created_at, d.completed_at, r.track_state,
                        s.title, s.artist_name AS artist, {_LIBRARY_ID}
                 {_QUEUE_SQL} ORDER BY d.id DESC LIMIT :limit OFFSET :offset""",
@@ -121,13 +144,29 @@ class DownloadsStore:
 
     def queue_row(self, conn: sqlite3.Connection, download_id: int) -> QueueRow | None:
         row = conn.execute(
-            f"""SELECT d.id, d.request_id, r.user_id, u.username, d.source, d.state,
+            f"""SELECT d.id, d.request_id, r.user_id, u.username, d.source, {_QUEUE_STATE} AS state,
                        d.created_at, d.completed_at, r.track_state,
                        s.title, s.artist_name AS artist, {_LIBRARY_ID}
                 {_QUEUE_SQL}""",
             {"user": None, "state": None, "id": download_id},
         ).fetchone()
         return QueueRow(**row) if row else None
+
+    def metadata(
+        self, conn: sqlite3.Connection, download_id: int
+    ) -> DownloadMetadata | None:
+        row = conn.execute(
+            """SELECT s.album_title AS album, s.duration_s, d.file_location,
+                      f.navidrome_id AS library_id
+               FROM downloads d
+               JOIN requests r ON r.id = d.request_id
+               LEFT JOIN songs s ON s.id = r.song_id
+               LEFT JOIN file_management f ON f.song_id = r.song_id
+                 AND f.source = d.source AND f.downloaded_at = d.completed_at
+               WHERE d.id = ?""",
+            (download_id,),
+        ).fetchone()
+        return DownloadMetadata(**row) if row else None
 
     def queue_count(
         self, conn: sqlite3.Connection, user_id: int | None, state: str | None
